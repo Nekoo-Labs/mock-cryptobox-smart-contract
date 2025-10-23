@@ -52,6 +52,19 @@ contract MysteryBox is Ownable, ReentrancyGuard {
     /// @notice Total value distributed
     uint256 public totalValueDistributed;
 
+    /// @notice Total NFTs redeemed
+    uint256 public totalNFTsRedeemed;
+
+    /// @notice Total value redeemed
+    uint256 public totalValueRedeemed;
+
+    /// @notice Total platform fees collected from burns
+    uint256 public totalPlatformFees;
+
+    /// @notice Redemption fee percentage (8000 = 80%)
+    uint256 public constant REDEMPTION_FEE_PERCENT = 8000;
+    uint256 public constant FEE_DENOMINATOR = 10000;
+
     /// @notice Nonce for randomness
     uint256 private _nonce;
 
@@ -63,11 +76,20 @@ contract MysteryBox is Ownable, ReentrancyGuard {
         LPRewardNFT.Rarity rarity,
         uint256 value
     );
+    event NFTRedeemed(
+        address indexed user,
+        uint256 indexed tokenId,
+        LPRewardNFT.Rarity rarity,
+        uint256 fullValue,
+        uint256 redeemedValue,
+        uint256 fee
+    );
     event BoxConfigUpdated(BoxType indexed boxType, uint256 price, bool isActive);
     event RarityProbabilityUpdated(BoxType indexed boxType);
     event NFTValueUpdated(LPRewardNFT.Rarity indexed rarity, uint256 value);
     event BaseURIUpdated(string newBaseURI);
     event FundsWithdrawn(address indexed to, uint256 amount);
+    event PlatformFeesWithdrawn(address indexed to, uint256 amount);
 
     /// @notice Custom errors
     error BoxNotActive();
@@ -76,6 +98,9 @@ contract MysteryBox is Ownable, ReentrancyGuard {
     error InvalidProbabilities();
     error WithdrawalFailed();
     error InvalidValue();
+    error NotNFTOwner();
+    error InsufficientContractBalance();
+    error TransferFailed();
 
     /// @notice Constructor
     /// @param initialOwner Address of the contract owner
@@ -292,10 +317,68 @@ contract MysteryBox is Ownable, ReentrancyGuard {
         emit BaseURIUpdated(newBaseURI);
     }
 
-    /// @notice Withdraw contract balance
+    /// @notice Redeem an NFT for ETH (with 80% penalty)
+    /// @param tokenId Token ID to redeem
+    /// @dev User receives only 20% of NFT value, 80% stays in contract
+    function redeemNFT(uint256 tokenId) external nonReentrant {
+        // Verify ownership
+        address owner = lpRewardNFT.ownerOf(tokenId);
+        if (owner != msg.sender) revert NotNFTOwner();
+        
+        // Get NFT metadata
+        LPRewardNFT.NFTMetadata memory metadata = lpRewardNFT.getMetadata(tokenId);
+        uint256 fullValue = metadata.value;
+        
+        // Calculate redemption value (20% for user, 80% fee for platform)
+        uint256 fee = (fullValue * REDEMPTION_FEE_PERCENT) / FEE_DENOMINATOR;
+        uint256 redeemValue = fullValue - fee;
+        
+        // Check contract has sufficient balance
+        if (address(this).balance < redeemValue) revert InsufficientContractBalance();
+        
+        // Burn the NFT
+        lpRewardNFT.burn(tokenId);
+        
+        // Update statistics
+        totalNFTsRedeemed++;
+        totalValueRedeemed += redeemValue;
+        totalPlatformFees += fee; // Track platform fees
+        
+        // Transfer ETH to user
+        (bool success, ) = msg.sender.call{value: redeemValue}("");
+        if (!success) revert TransferFailed();
+        
+        emit NFTRedeemed(msg.sender, tokenId, metadata.rarity, fullValue, redeemValue, fee);
+    }
+
+    /// @notice Withdraw accumulated platform fees from NFT burns
     /// @param to Address to withdraw to
+    /// @dev Only withdraws fees collected from burns, not box sale revenue
+    function withdrawPlatformFees(address payable to) external onlyOwner {
+        uint256 feesToWithdraw = totalPlatformFees;
+        
+        if (feesToWithdraw == 0) revert InvalidValue();
+        if (address(this).balance < feesToWithdraw) revert InsufficientContractBalance();
+        
+        // Reset platform fees counter
+        totalPlatformFees = 0;
+        
+        // Transfer fees to owner
+        (bool success, ) = to.call{value: feesToWithdraw}("");
+        if (!success) revert WithdrawalFailed();
+        
+        emit PlatformFeesWithdrawn(to, feesToWithdraw);
+    }
+
+    /// @notice Withdraw contract balance (all funds)
+    /// @param to Address to withdraw to
+    /// @dev Withdraws entire contract balance including box sales and fees
     function withdraw(address payable to) external onlyOwner {
         uint256 balance = address(this).balance;
+        
+        // Reset platform fees counter since we're withdrawing everything
+        totalPlatformFees = 0;
+        
         (bool success, ) = to.call{value: balance}("");
         if (!success) revert WithdrawalFailed();
         emit FundsWithdrawn(to, balance);

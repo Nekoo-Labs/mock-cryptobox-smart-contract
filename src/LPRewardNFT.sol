@@ -43,6 +43,12 @@ contract LPRewardNFT is ERC721URIStorage, Ownable {
         Rarity rarity,
         uint256 value
     );
+    event NFTBurned(
+        uint256 indexed tokenId,
+        address indexed owner,
+        Rarity rarity,
+        uint256 value
+    );
     event MinterAuthorized(address indexed minter);
     event MinterRevoked(address indexed minter);
     event MetadataURIUpdated(uint256 indexed tokenId, string uri);
@@ -206,6 +212,31 @@ contract LPRewardNFT is ERC721URIStorage, Ownable {
     /// @return Total supply
     function totalSupply() external view returns (uint256) {
         return _tokenIdCounter - 1;
+    }
+
+    /// @notice Burn an NFT (only callable by authorized contracts)
+    /// @param tokenId Token ID to burn
+    /// @return metadata The metadata of the burned NFT
+    function burn(uint256 tokenId) external onlyAuthorizedMinter returns (NFTMetadata memory) {
+        if (tokenId == 0 || tokenId >= _tokenIdCounter) {
+            revert InvalidTokenId();
+        }
+        
+        address owner = _ownerOf(tokenId);
+        NFTMetadata memory metadata = nftMetadata[tokenId];
+        
+        // Decrease rarity supply
+        totalSupplyByRarity[metadata.rarity]--;
+        
+        // Burn the token
+        _burn(tokenId);
+        
+        // Delete metadata
+        delete nftMetadata[tokenId];
+        
+        emit NFTBurned(tokenId, owner, metadata.rarity, metadata.value);
+        
+        return metadata;
     }
 
     /// @notice Get rarity name as string

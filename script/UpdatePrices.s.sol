@@ -8,7 +8,7 @@ import {MysteryBox} from "src/MysteryBox.sol";
 /// @notice Script to update mystery box prices on deployed contract
 contract UpdatePricesScript is Script {
     // Contract address on Base Sepolia
-    address constant MYSTERY_BOX = 0x58Fb0D3357563Ee7422042AC23c0F63D8724E1D9;
+    address constant MYSTERY_BOX = 0xe164de6c927398bd7490647f7cefE12e5b3ce68a;
     
     // New testnet-friendly prices
     uint256 constant RARE_PRICE = 0.001 ether;
